@@ -53,6 +53,7 @@ android {
                     dlopenLibPaths = emptyList(),
                     env = buildEnvs {
                         normal("LIBGL_ES", "3")
+                        normal("LIBGL_NOERROR", "1")
                     },
                     minMCVer = null,
                     maxMCVer = null,
@@ -70,10 +71,12 @@ android {
 
                 boatEnv {
                     put("LIBGL_ES", "3")
+                    put("LIBGL_NOERROR", "1")
                     put("POJAV_RENDERER", "opengles3_ltw")
                 }
                 pojavEnv {
                     put("LIBGL_ES", "3")
+                    put("LIBGL_NOERROR", "1")
                     put("POJAV_RENDERER", "opengles3_ltw")
                 }
             })
