@@ -1,27 +1,29 @@
 # RendererPlugin V2
 
-安卓端 Minecraft Java 版启动器的**渲染器插件**模板  
-本模板提供了一套 Kotlin DSL，用于在构建阶段将渲染器配置序列化为 JSON 并写入应用字符串资源  
-启动器通过读取 `AndroidManifest.xml` 中的 `meta-data` 来识别插件并加载渲染器库  
+A **renderer plugin** template for Android Minecraft: Java Edition launchers.
 
-## 使用模板
+This template provides a Kotlin DSL that serializes renderer configuration into JSON at build time and writes it to an application string resource.
 
-在 [AndroidManifest.xml](./app/src/main/AndroidManifest.xml) 中添加插件标记
+The launcher identifies the plugin and loads its renderer libraries by reading the `meta-data` entries in `AndroidManifest.xml`.
+
+## Using the Template
+
+Add the plugin metadata to [AndroidManifest.xml](./app/src/main/AndroidManifest.xml):
 
 ```xml
-<!-- 引用新架构渲染器配置 -->
+<!-- Reference the new renderer configuration format -->
 <meta-data
     android:name="fclPlugin_V2"
     android:resource="@string/config" />
 
-<!-- 可选：兼容旧版插件架构 -->
-<!-- 如插件支持新架构，启动器不会同时加载旧版本配置 -->
+<!-- Optional: maintain compatibility with the legacy plugin architecture -->
+<!-- If the plugin supports the new architecture, the launcher will not load the legacy configuration as well. -->
 <meta-data
     android:name="fclPlugin"
     android:value="true" />
 ```
 
-启用 `resValues`，否则配置字符串无法正常写入
+Enable `resValues`; otherwise, the configuration string cannot be generated correctly:
 
 ```kotlin
 android {
@@ -31,10 +33,11 @@ android {
 }
 ```
 
-放置渲染器库  
-将编译好的 `.so` 文件放入 `app/src/main/jniLibs/` 对应的 ABI 目录：
+### Adding Renderer Libraries
 
-``` txt
+Place the compiled `.so` files in the corresponding ABI directories under `app/src/main/jniLibs/`:
+
+```text
 app/src/main/jniLibs/
 ├── arm64-v8a/
 │   └── libxxx.so
@@ -46,35 +49,34 @@ app/src/main/jniLibs/
     └── libxxx.so
 ```
 
-## DSL API 参考
+## DSL API Reference
 
 ### `renderer(...)`
 
-
-| 参数                | 类型             | 说明                                   |
-|-------------------|----------------|--------------------------------------|
-| `displayName`     | `String`       | 在启动器中显示的渲染器名称                        |
-| `rendererId`      | `String`       | 渲染器 ID，启动器将其配置到环境变量 `POJAV_RENDERER` |
-| `rendererGLPath`  | `String`       | 渲染器库路径，使用 `nativePath()` 构建          |
-| `rendererEGLPath` | `String`       | 渲染器 EGL 库路径，使用 `nativePath()` 构建     |
-| `dlopenLibPaths`  | `List<String>` | 需要额外 dlopen 的库路径列表                   |
-| `env`             | `List<Env>`    | 环境变量列表，使用 `buildEnvs()` 构建           |
-| `minMCVer`        | `String?`      | 最低支持的 MC 版本号（如 `"1.17"`），`null` 不限制  |
-| `maxMCVer`        | `String?`      | 最高支持的 MC 版本号，`null` 不限制              |
+| Parameter | Type | Description |
+|---|---|---|
+| `displayName` | `String` | The renderer name displayed in the launcher. |
+| `rendererId` | `String` | Renderer ID. The launcher assigns this value to the `POJAV_RENDERER` environment variable. |
+| `rendererGLPath` | `String` | Path to the renderer library, constructed using `nativePath()`. |
+| `rendererEGLPath` | `String` | Path to the renderer EGL library, constructed using `nativePath()`. |
+| `dlopenLibPaths` | `List<String>` | A list of library paths that need to be loaded with `dlopen`. |
+| `env` | `List<Env>` | Environment variable definitions, constructed using `buildEnvs()`. |
+| `minMCVer` | `String?` | Minimum supported Minecraft version (e.g. `"1.17"`). Use `null` for no restriction. |
+| `maxMCVer` | `String?` | Maximum supported Minecraft version. Use `null` for no restriction. |
 
 ### `nativePath(string)`
 
 ```kotlin
-nativePath("libXXX.so") // 返回 "**|libXXX.so"
+nativePath("libXXX.so") // Returns "**|libXXX.so"
 ```
 
-将 `**|` 前缀拼接到库文件名前，启动器识别到此前缀后，会替换为插件实际的 `nativeLibraryDir` 路径
+This prepends the `**|` prefix to the library filename. When the launcher detects this prefix, it replaces it with the plugin's actual `nativeLibraryDir` path.
 
 ### `buildEnvs {}`
 
-#### `normal(key, value)` 
+#### `normal(key, value)`
 
-固定环境变量，不可配置
+Defines a fixed environment variable that cannot be configured by the user:
 
 ```kotlin
 normal("LIB_MESA_NAME", nativePath("libMesa.so"))
@@ -82,17 +84,18 @@ normal("LIB_MESA_NAME", nativePath("libMesa.so"))
 
 #### `selectable(key, items, check?, title?)`
 
-可根据预设值自由选择值的环境变量，启动器会根据插件提供的选项，提供配置入口  
-**该环境变量的值不支持拼接 nativeLibraryDir 路径**
+Defines an environment variable whose value can be selected from predefined options. The launcher provides a configuration interface based on the options supplied by the plugin.
+
+**The value of this environment variable cannot be combined with a `nativeLibraryDir` path.**
 
 ```kotlin
 selectable(
     key = "GL_VERSION",
-    title = RendererConfig.MetaString("title_gl_version"), // 可选：标题资源索引
-    check = true, // 可选：给是否启用该环境变量的按钮提供一个默认值（true：默认启用，false：默认禁用，null：不显示按钮，始终启用）
+    title = RendererConfig.MetaString("title_gl_version"), // Optional: title resource reference
+    check = true, // Optional: default state of the enable/disable control (true: enabled by default, false: disabled by default, null: hide the control and always enable the variable)
     items = RendererConfig.EnvItems(
-        defaultValue = "4.6",       // 默认值，且会被视为列表的其中一项，不必重复添加到 values 中
-        values = buildList {        // 所有可选项
+        defaultValue = "4.6",       // Default value; it is automatically treated as an option, so it does not need to be repeated in values
+        values = buildList {        // All available options
             add("4.5")
             add("3.3")
         }
@@ -100,7 +103,7 @@ selectable(
 )
 ```
 
-`title` 用于在 [AndroidManifest.xml](./app/src/main/AndroidManifest.xml) 中关联插件本地化字符串资源，需要额外声明 meta-data：
+The `title` parameter links to a localized string resource declared in [AndroidManifest.xml](./app/src/main/AndroidManifest.xml). You must add the corresponding metadata entry:
 
 ```xml
 <meta-data
@@ -110,36 +113,39 @@ selectable(
 
 #### `customizable(key, defaultValue?, title?)`
 
-可由用户自行编辑值的环境变量，启动器将提供一个输入框，自定义该环境变量的值  
-该值为 null 或留空时，启动器不使用该环境变量  
-**该环境变量的值不支持拼接 nativeLibraryDir 路径**
+Defines an environment variable whose value can be edited by the user. The launcher provides a text input for entering a custom value.
+
+If the value is `null` or left empty, the launcher will not use this environment variable.
+
+**The value of this environment variable cannot be combined with a `nativeLibraryDir` path.**
 
 ```kotlin
 customizable(
     key = "GL_VERSION",
-    title = RendererConfig.MetaString("title_gl_version"), // 可选，见上
+    title = RendererConfig.MetaString("title_gl_version"), // Optional; see above
     defaultValue = "4.6"
 )
 ```
 
 ### `toggleable(key, value, toggle, title?)`
 
-可开关的环境变量，启动器将提供一个开关，决定是否使用该环境变量
+Defines an environment variable that can be enabled or disabled. The launcher provides a toggle to control whether the environment variable is used.
 
 ```kotlin
 toggleable(
     key = "CUSTOM_ENV",
     value = "VALUE",
-    toggle = false, // 默认为 true
-    title = RendererConfig.MetaString("title_custom_env") // 可选，见上
+    toggle = false, // Defaults to true
+    title = RendererConfig.MetaString("title_custom_env") // Optional; see above
 )
 ```
 
-## DSL 插件
+## DSL Plugin
 
-如果已有自己的项目，只需引用 DSL 插件即可使用相同的配置 DSL
+If you already have your own project, you only need to add the DSL plugin to use the same configuration DSL.
 
 ### settings.gradle.kts
+
 ```kotlin
 pluginManagement {
     repositories {
@@ -150,6 +156,7 @@ pluginManagement {
 ```
 
 ### build.gradle.kts
+
 ```kotlin
 buildscript {
     dependencies {
