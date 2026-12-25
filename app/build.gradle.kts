@@ -54,6 +54,8 @@ android {
                     env = buildEnvs {
                         normal("LIBGL_ES", "3")
                         normal("LIBGL_NOERROR", "1")
+                        // LTW runs on top of ANGLE when LIBGL_EGL points at it
+                        toggleable("LIBGL_EGL", nativePath("libEGL_angle.so"), toggle = false)
                     },
                     minMCVer = null,
                     maxMCVer = null,
