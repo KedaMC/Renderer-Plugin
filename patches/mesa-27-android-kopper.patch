@@ -14,7 +14,7 @@ index aee795b..f7fc23e 100644
                        !dri2_dpy->driver_name || strstr(dri2_dpy->driver_name, "swrast");
     dri2_dpy->swrast_not_kms = dri2_dpy->swrast && (!dri2_dpy->driver_name || strcmp(dri2_dpy->driver_name, "kms_swrast"));
 diff --git a/src/egl/drivers/dri2/platform_android.c b/src/egl/drivers/dri2/platform_android.c
-index ce9dbd5..2fd5554 100644
+index ce9dbd5..b64a135 100644
 --- a/src/egl/drivers/dri2/platform_android.c
 +++ b/src/egl/drivers/dri2/platform_android.c
 @@ -38,6 +38,8 @@
@@ -45,7 +45,7 @@ index ce9dbd5..2fd5554 100644
     if (!dri2_create_drawable(dri2_dpy, config, dri2_surf, dri2_surf))
        goto cleanup_surface;
  
-@@ -436,6 +443,84 @@ droid_swap_interval(struct _egl_display *disp, struct _egl_surface *surf, EGLint
+@@ -436,6 +443,94 @@ droid_swap_interval(struct _egl_display *disp, struct _egl_surface *surf, EGLint
     return EGL_TRUE;
  }
  
@@ -122,15 +122,25 @@ index ce9dbd5..2fd5554 100644
 +   *h = dri2_surf->base.Height;
 +}
 +
++/* Without RGBA ordering only BGRA configs exist, which Android presents with
++ * red and blue swapped.
++ */
++static unsigned
++droid_kopper_get_capability(void *loaderPrivate, enum dri_loader_cap cap)
++{
++   return cap == DRI_LOADER_CAP_RGBA_ORDERING;
++}
++
 +static const __DRIkopperLoaderExtension droid_kopper_loader_extension = {
 +   .SetSurfaceCreateInfo = droid_kopper_set_surface_create_info,
 +   .GetDrawableInfo = droid_kopper_get_drawable_info,
++   .getCapability = droid_kopper_get_capability,
 +};
 +
  static int
  update_buffers(struct dri2_egl_surface *dri2_surf)
  {
-@@ -996,6 +1081,11 @@ static const __DRImutableRenderBufferLoaderExtension
+@@ -996,6 +1091,11 @@ static const __DRImutableRenderBufferLoaderExtension
        .displaySharedBuffer = droid_display_shared_buffer,
  };
  
@@ -142,7 +152,7 @@ index ce9dbd5..2fd5554 100644
  static const struct dri_loader_funcs droid_image_loader_funcs = {
     .image_lookup = &image_lookup_extension,
     .image = &droid_image_loader_extension,
-@@ -1009,6 +1099,17 @@ static const struct dri_loader_funcs droid_swrast_image_loader_funcs = {
+@@ -1009,6 +1109,17 @@ static const struct dri_loader_funcs droid_swrast_image_loader_funcs = {
     .mutable_render_buffer = &droid_mutable_render_buffer_extension,
  };
  
@@ -160,7 +170,7 @@ index ce9dbd5..2fd5554 100644
  static EGLBoolean
  droid_load_driver(struct _egl_display *disp, bool swrast)
  {
-@@ -1173,6 +1274,35 @@ dri2_initialize_android(struct _egl_display *disp)
+@@ -1173,6 +1284,35 @@ dri2_initialize_android(struct _egl_display *disp)
     struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
     const char *err;
  
