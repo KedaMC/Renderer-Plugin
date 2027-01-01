@@ -69,13 +69,13 @@ android {
                     displayName = "Kopper Zink 27",
                     // The launcher does its Kopper setup for this exact ID
                     rendererId = "opengles3_desktopgl_zink_kopper",
-                    // libglxshim.so comes from the launcher itself
-                    rendererGLPath = "libglxshim.so",
+                    // The plugin ships its own GLX shim
+                    rendererGLPath = nativePath("libglxshim.so"),
                     rendererEGLPath = nativePath("libEGL_mesa.so"),
                     dlopenLibPaths = preload.map { nativePath(it) },
                     env = buildEnvs {
                         mesaEnv.forEach { (key, value) -> normal(key, value) }
-                        normal("LIB_MESA_NAME", "libglxshim.so")
+                        normal("LIB_MESA_NAME", nativePath("libglxshim.so"))
                     },
                     minMCVer = null,
                     maxMCVer = null,

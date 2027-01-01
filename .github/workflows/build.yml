@@ -8,6 +8,7 @@ on:
 env:
   MESA_COMMIT: 44945d704522ab12da29e6ab039c437337e2ee10
   API: 30
+  ZL2_COMMIT: cc8a0168b7da31cfef0433baec64cd99388f274f
 
 jobs:
   build:
@@ -75,7 +76,10 @@ jobs:
             patchelf --set-rpath '$ORIGIN' "$f"
             echo "== $f"; "$TC/llvm-readelf" -d "$f" | grep -E 'NEEDED|SONAME'
           done
-          test -f "$out/libEGL_mesa.so"
+          # The GLX entry points LWJGL loads. Not every launcher bundles this one.
+          curl -fsSL -o kopper.aar "https://raw.githubusercontent.com/ZalithLauncher/ZalithLauncher2/$ZL2_COMMIT/ZalithLauncher/libs/kopper-zink-release.aar"
+          unzip -j -o kopper.aar jni/arm64-v8a/libglxshim.so -d "$out"
+          test -f "$out/libEGL_mesa.so" && test -f "$out/libglxshim.so"
 
       - name: Build plugin APK
         run: ./gradlew :app:assembleDebug --no-daemon
