@@ -20,10 +20,6 @@
             android:name="fclPlugin_V2"
             android:resource="@string/config" />
 
-        <meta-data
-            android:name="title_backend_type"
-            android:resource="@string/title_backend_type" />
-
         <!--    兼容旧版渲染器插件架构    -->
         <meta-data
             android:name="fclPlugin"

@@ -13,6 +13,21 @@ plugins {
     id("kotlinx-serialization")
 }
 
+// Libraries are produced by the CI build, preload whatever the plugin ships.
+val preload = listOf("libhardware.so", "libdrm.so")
+    .filter { file("src/main/jniLibs/arm64-v8a/$it").exists() }
+
+val mesaEnv = mapOf(
+    "LIBGL_ES" to "3",
+    "MESA_LOADER_DRIVER_OVERRIDE" to "zink",
+    "GALLIUM_DRIVER" to "zink",
+    "MESA_GL_VERSION_OVERRIDE" to "4.6",
+    "MESA_GLSL_VERSION_OVERRIDE" to "460",
+    "force_glsl_extensions_warn" to "true",
+    "allow_higher_compat_version" to "true",
+    "allow_glsl_extension_directive_midshader" to "true",
+)
+
 android {
     namespace = "com.launchers_plugin.renderer"
     compileSdk = 34
@@ -22,7 +37,8 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "1.0"
+        versionName = "27.0.0-devel"
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildFeatures {
@@ -43,71 +59,44 @@ android {
         configureEach {
             //应用名
             //app name
-            resValue("string","app_name","XXX Renderer")
+            resValue("string","app_name","Kopper Zink 27")
             //包名后缀
             //package name Suffix
-            applicationIdSuffix = ".xxx"
+            applicationIdSuffix = ".zink27"
 
-            //新架构的渲染器配置
             resValue("string", "config", buildJsonValue {
                 renderer(
-                    displayName = "MobileGL Espryt",
-                    rendererId = "opengles3",
-                    rendererGLPath = "libMobileGL.so",
-                    rendererEGLPath = nativePath("libMobileGL.so"),
-                    dlopenLibPaths = emptyList(), // 如需 dlopen，请尽量使用 nativePath 拼接库的绝对路径
+                    displayName = "Kopper Zink 27",
+                    // The launcher does its Kopper setup for this exact ID
+                    rendererId = "opengles3_desktopgl_zink_kopper",
+                    // libglxshim.so comes from the launcher itself
+                    rendererGLPath = "libglxshim.so",
+                    rendererEGLPath = nativePath("libEGL_mesa.so"),
+                    dlopenLibPaths = preload.map { nativePath(it) },
                     env = buildEnvs {
-                        normal("LIBGL_ES", "3")
-
-                        // 可配置的环境变量
-                        // 根据预设值自由选择值的环境变量
-                        selectable(
-                            key = "MOBILEGL_BACKEND_TYPE",
-                            // 可选：该环境变量配置项的标题
-                            // 在 AndroidManifest.xml 中增加 meta-data，指向本插件的本地化资源
-                            title = RendererConfig.MetaString("title_backend_type"),
-                            items = RendererConfig.EnvItems(
-                                defaultValue = "DirectGLES", // 默认选择的环境变量（启动器默认将其视作可选项之一，不必添加到values）
-                                // 所有可选的环境变量配置项
-                                values = buildList {
-                                    add("DirectVulkan")
-                                }
-                            )
-                        )
+                        mesaEnv.forEach { (key, value) -> normal(key, value) }
+                        normal("LIB_MESA_NAME", "libglxshim.so")
                     },
-                    minMCVer = null, // Minecraft 版本号，如 "1.17"
+                    minMCVer = null,
                     maxMCVer = null,
                 )
             })
 
-
-            // 兼容旧版渲染器插件架构
+            // Legacy plugin architecture
             manifestPlaceholders.putAll(legacyManifest {
-                // 渲染器在启动器内显示的名称
-                displayName     = "MobileGL Espryt"
-                // 渲染器的具体定义
-                // 旧版格式为        名称:渲染器库名:EGL库名
-                // 此处方便配置拆解为  rendererName:rendererLib:eglLib
-                rendererName    = "MobileGL Espryt"
-                rendererLib     = "libMobileGL.so"
-                eglLib          = "/libMobileGL.so"
-                // 最小支持的MC版本
-                minMCVer        = ""
-                // 最大支持的MC版本
-                maxMCVer        = ""
-
-                // 特殊Env
-                // DLOPEN=libxxx.so 用于加载额外库文件
-                // 如果有多个库,可以使用","隔开,例如  DLOPEN=libxxx.so,libyyy.so
+                displayName = "Kopper Zink 27"
+                rendererName = "opengles3_desktopgl_zink_kopper"
+                rendererLib = "libglxshim.so"
+                eglLib = "/libEGL_mesa.so"
+                minMCVer = ""
+                maxMCVer = ""
                 boatEnv {
-                    put("LIBGL_ES", "3")
-                    put("POJAV_RENDERER", "opengles3")
-                    put("MOBILEGL_BACKEND_TYPE", "DirectGLES")
+                    mesaEnv.forEach { (key, value) -> put(key, value) }
+                    put("POJAV_RENDERER", "opengles3_desktopgl_zink_kopper")
                 }
                 pojavEnv {
-                    put("LIBGL_ES", "3")
-                    put("POJAV_RENDERER", "opengles3")
-                    put("MOBILEGL_BACKEND_TYPE", "DirectGLES")
+                    mesaEnv.forEach { (key, value) -> put(key, value) }
+                    put("POJAV_RENDERER", "opengles3_desktopgl_zink_kopper")
                 }
             })
         }

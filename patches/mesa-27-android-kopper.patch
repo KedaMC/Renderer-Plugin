@@ -1,0 +1,346 @@
+diff --git a/src/egl/drivers/dri2/egl_dri2.c b/src/egl/drivers/dri2/egl_dri2.c
+index aee795b..f7fc23e 100644
+--- a/src/egl/drivers/dri2/egl_dri2.c
++++ b/src/egl/drivers/dri2/egl_dri2.c
+@@ -574,9 +574,8 @@ dri2_detect_swrast_kopper(struct _egl_display *disp)
+ {
+    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
+ 
+-   /* Kopper won't work on Android without extra platform level support. */
+    dri2_dpy->kopper = dri2_dpy->driver_name && !strcmp(dri2_dpy->driver_name, "zink") &&
+-                      !debug_get_bool_option("LIBGL_KOPPER_DISABLE", false) && disp->Platform != _EGL_PLATFORM_ANDROID;
++                      !debug_get_bool_option("LIBGL_KOPPER_DISABLE", false);
+    dri2_dpy->swrast = (disp->Options.ForceSoftware && !dri2_dpy->kopper && strcmp(dri2_dpy->driver_name, "vmwgfx")) ||
+                       !dri2_dpy->driver_name || strstr(dri2_dpy->driver_name, "swrast");
+    dri2_dpy->swrast_not_kms = dri2_dpy->swrast && (!dri2_dpy->driver_name || strcmp(dri2_dpy->driver_name, "kms_swrast"));
+diff --git a/src/egl/drivers/dri2/platform_android.c b/src/egl/drivers/dri2/platform_android.c
+index ce9dbd5..2fd5554 100644
+--- a/src/egl/drivers/dri2/platform_android.c
++++ b/src/egl/drivers/dri2/platform_android.c
+@@ -38,6 +38,8 @@
+ #include <drm-uapi/drm_fourcc.h>
+ #include <sync/sync.h>
+ #include <sys/types.h>
++#include <vulkan/vulkan.h>
++#include <vulkan/vulkan_android.h>
+ 
+ #include "util/compiler.h"
+ #include "util/libsync.h"
+@@ -50,6 +52,7 @@
+ #include "loader_dri_helper.h"
+ #include "platform_android.h"
+ #include "dri_util.h"
++#include "kopper_interface.h"
+ 
+ static struct dri_image *
+ droid_create_image_from_buffer_info(
+@@ -354,6 +357,10 @@ droid_create_surface(struct _egl_display *disp, EGLint type, struct _egl_config
+       goto cleanup_surface;
+    }
+ 
++   /* Kopper reads the window while the drawable is being created. */
++   if (dri2_dpy->kopper)
++      dri2_surf->window = window;
++
+    if (!dri2_create_drawable(dri2_dpy, config, dri2_surf, dri2_surf))
+       goto cleanup_surface;
+ 
+@@ -436,6 +443,84 @@ droid_swap_interval(struct _egl_display *disp, struct _egl_surface *surf, EGLint
+    return EGL_TRUE;
+ }
+ 
++static void
++droid_kopper_update_size(struct dri2_egl_surface *dri2_surf)
++{
++   if (!dri2_surf->window)
++      return;
++
++   ANativeWindow_query(dri2_surf->window, ANATIVEWINDOW_QUERY_DEFAULT_WIDTH,
++                       &dri2_surf->base.Width);
++   ANativeWindow_query(dri2_surf->window, ANATIVEWINDOW_QUERY_DEFAULT_HEIGHT,
++                       &dri2_surf->base.Height);
++}
++
++static EGLBoolean
++droid_kopper_swap_buffers(struct _egl_display *disp, struct _egl_surface *draw,
++                          const EGLint *rects, EGLint n_rects)
++{
++   struct dri2_egl_surface *dri2_surf = dri2_egl_surface(draw);
++
++   kopperSwapBuffers(dri2_surf->dri_drawable,
++                     __DRI2_FLUSH_CONTEXT | __DRI2_FLUSH_INVALIDATE_ANCILLARY,
++                     n_rects, rects);
++   droid_kopper_update_size(dri2_surf);
++
++   return EGL_TRUE;
++}
++
++static EGLBoolean
++droid_kopper_swap_interval(struct _egl_display *disp, struct _egl_surface *surf,
++                           EGLint interval)
++{
++   struct dri2_egl_surface *dri2_surf = dri2_egl_surface(surf);
++
++   kopperSetSwapInterval(dri2_surf->dri_drawable, interval);
++   surf->SwapInterval = interval;
++
++   return EGL_TRUE;
++}
++
++static EGLint
++droid_kopper_query_buffer_age(struct _egl_display *disp, struct _egl_surface *surf)
++{
++   return kopperQueryBufferAge(dri2_egl_surface(surf)->dri_drawable);
++}
++
++static void
++droid_kopper_set_surface_create_info(void *loaderPrivate,
++                                     struct kopper_loader_info *out)
++{
++   struct dri2_egl_surface *dri2_surf = loaderPrivate;
++   VkAndroidSurfaceCreateInfoKHR *asci = (VkAndroidSurfaceCreateInfoKHR *)&out->bos;
++
++   /* Pbuffers have no window and must stay untyped. */
++   if (!dri2_surf->window)
++      return;
++
++   asci->sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
++   asci->pNext = NULL;
++   asci->flags = 0;
++   asci->window = dri2_surf->window;
++   out->present_opaque = true;
++}
++
++static void
++droid_kopper_get_drawable_info(struct dri_drawable *draw, int *w, int *h,
++                               void *loaderPrivate)
++{
++   struct dri2_egl_surface *dri2_surf = loaderPrivate;
++
++   droid_kopper_update_size(dri2_surf);
++   *w = dri2_surf->base.Width;
++   *h = dri2_surf->base.Height;
++}
++
++static const __DRIkopperLoaderExtension droid_kopper_loader_extension = {
++   .SetSurfaceCreateInfo = droid_kopper_set_surface_create_info,
++   .GetDrawableInfo = droid_kopper_get_drawable_info,
++};
++
+ static int
+ update_buffers(struct dri2_egl_surface *dri2_surf)
+ {
+@@ -996,6 +1081,11 @@ static const __DRImutableRenderBufferLoaderExtension
+       .displaySharedBuffer = droid_display_shared_buffer,
+ };
+ 
++static const struct dri_loader_funcs droid_kopper_loader_funcs = {
++   .image_lookup = &image_lookup_extension,
++   .kopper = &droid_kopper_loader_extension,
++};
++
+ static const struct dri_loader_funcs droid_image_loader_funcs = {
+    .image_lookup = &image_lookup_extension,
+    .image = &droid_image_loader_extension,
+@@ -1009,6 +1099,17 @@ static const struct dri_loader_funcs droid_swrast_image_loader_funcs = {
+    .mutable_render_buffer = &droid_mutable_render_buffer_extension,
+ };
+ 
++static const struct dri2_egl_display_vtbl droid_kopper_display_vtbl = {
++   .create_window_surface = droid_create_window_surface,
++   .create_pbuffer_surface = droid_create_pbuffer_surface,
++   .destroy_surface = droid_destroy_surface,
++   .create_image = droid_create_image_khr,
++   .swap_buffers = droid_kopper_swap_buffers,
++   .swap_interval = droid_kopper_swap_interval,
++   .query_buffer_age = droid_kopper_query_buffer_age,
++   .query_surface = droid_query_surface,
++};
++
+ static EGLBoolean
+ droid_load_driver(struct _egl_display *disp, bool swrast)
+ {
+@@ -1173,6 +1274,35 @@ dri2_initialize_android(struct _egl_display *disp)
+    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
+    const char *err;
+ 
++   /* Kopper presents through a Vulkan swapchain: no DRM device or gralloc. */
++   if (disp->Options.Zink && !debug_get_bool_option("LIBGL_KOPPER_DISABLE", false)) {
++      dri2_dpy->driver_name = strdup("zink");
++      dri2_dpy->loader_funcs = &droid_kopper_loader_funcs;
++      dri2_dpy->fd_render_gpu = -1;
++      dri2_dpy->fd_display_gpu = -1;
++      dri2_dpy->pure_swrast = true;
++      dri2_detect_swrast_kopper(disp);
++
++      if (!dri2_create_screen(disp)) {
++         err = "DRI2: failed to create Kopper screen";
++         goto cleanup;
++      }
++
++      dri2_setup_screen(disp);
++      dri2_setup_swap_interval(disp, 1);
++
++      disp->Extensions.ANDROID_framebuffer_target = EGL_TRUE;
++      disp->Extensions.ANDROID_recordable = EGL_TRUE;
++      disp->Extensions.EXT_buffer_age = EGL_TRUE;
++      disp->Extensions.KHR_partial_update = EGL_FALSE;
++      disp->Extensions.KHR_image = EGL_TRUE;
++
++      droid_add_configs_for_visuals(disp);
++      dri2_dpy->vtbl = &droid_kopper_display_vtbl;
++
++      return EGL_TRUE;
++   }
++
+    dri2_dpy->gralloc = u_gralloc_create(U_GRALLOC_TYPE_AUTO);
+    if (dri2_dpy->gralloc == NULL) {
+       err = "DRI2: failed to get gralloc";
+diff --git a/src/egl/main/eglcurrent.h b/src/egl/main/eglcurrent.h
+index 3fe5ccd..513c5c9 100644
+--- a/src/egl/main/eglcurrent.h
++++ b/src/egl/main/eglcurrent.h
+@@ -65,8 +65,8 @@ struct _egl_thread_info {
+ static inline EGLBoolean
+ _eglIsApiValid(EGLenum api)
+ {
+-#if HAVE_OPENGL && !defined(HAVE_ANDROID_PLATFORM)
+-   /* OpenGL is not a valid/supported API on Android */
++#if HAVE_OPENGL
++   /* Allowed on Android too, Zink provides full desktop GL. */
+    if (api == EGL_OPENGL_API)
+       return true;
+ #endif
+diff --git a/src/gallium/drivers/zink/zink_instance.py b/src/gallium/drivers/zink/zink_instance.py
+index 1081915..df3f14b 100755
+--- a/src/gallium/drivers/zink/zink_instance.py
++++ b/src/gallium/drivers/zink/zink_instance.py
+@@ -49,6 +49,7 @@ EXTENSIONS = [
+     Extension("VK_KHR_wayland_surface"),
+     Extension("VK_KHR_xcb_surface"),
+     Extension("VK_KHR_win32_surface"),
++    Extension("VK_KHR_android_surface"),
+     Extension("VK_EXT_swapchain_colorspace"),
+ ]
+ 
+diff --git a/src/gallium/drivers/zink/zink_kopper.c b/src/gallium/drivers/zink/zink_kopper.c
+index ef8866e..af40643 100644
+--- a/src/gallium/drivers/zink/zink_kopper.c
++++ b/src/gallium/drivers/zink/zink_kopper.c
+@@ -79,6 +79,11 @@ init_dt_type(struct kopper_displaytarget *cdt)
+    case VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR:
+       cdt->type = KOPPER_WIN32;
+       break;
++#endif
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++   case VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR:
++      cdt->type = KOPPER_ANDROID;
++      break;
+ #endif
+    default:
+       UNREACHABLE("unsupported!");
+@@ -118,6 +123,13 @@ kopper_CreateSurface(struct zink_screen *screen, struct kopper_displaytarget *cd
+       error = VKSCR(CreateWin32SurfaceKHR)(screen->instance, win32, NULL, &surface);
+       break;
+    }
++#endif
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++   case VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR: {
++      VkAndroidSurfaceCreateInfoKHR *asci = (VkAndroidSurfaceCreateInfoKHR *)&cdt->info.bos;
++      error = VKSCR(CreateAndroidSurfaceKHR)(screen->instance, asci, NULL, &surface);
++      break;
++   }
+ #endif
+    default:
+       UNREACHABLE("unsupported!");
+@@ -247,6 +259,13 @@ find_dt_entry(struct zink_screen *screen, const struct kopper_displaytarget *cdt
+       he = _mesa_hash_table_search(&screen->dts, win32->hwnd);
+       break;
+    }
++#endif
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++   case KOPPER_ANDROID: {
++      VkAndroidSurfaceCreateInfoKHR *asci = (VkAndroidSurfaceCreateInfoKHR *)&cdt->info.bos;
++      he = _mesa_hash_table_search(&screen->dts, asci->window);
++      break;
++   }
+ #endif
+    default:
+       UNREACHABLE("unsupported!");
+@@ -328,6 +347,7 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
+    switch (cdt->type) {
+    case KOPPER_X11:
+    case KOPPER_WIN32:
++   case KOPPER_ANDROID:
+       /* With Xcb, minImageExtent, maxImageExtent, and currentExtent must always equal the window size.
+        * ...
+        * Due to above restrictions, it is only possible to create a new swapchain on this
+@@ -465,6 +485,7 @@ zink_kopper_displaytarget_create(struct zink_screen *screen, unsigned tex_usage,
+             break;
+          case KOPPER_WAYLAND:
+          case KOPPER_WIN32:
++   case KOPPER_ANDROID:
+             _mesa_hash_table_init(&screen->dts, screen, _mesa_hash_pointer, _mesa_key_pointer_equal);
+             break;
+          default:
+@@ -536,6 +557,13 @@ zink_kopper_displaytarget_create(struct zink_screen *screen, unsigned tex_usage,
+       _mesa_hash_table_insert(&screen->dts, win32->hwnd, cdt);
+       break;
+    }
++#endif
++#ifdef VK_USE_PLATFORM_ANDROID_KHR
++   case KOPPER_ANDROID: {
++      VkAndroidSurfaceCreateInfoKHR *asci = (VkAndroidSurfaceCreateInfoKHR *)&cdt->info.bos;
++      _mesa_hash_table_insert(&screen->dts, asci->window, cdt);
++      break;
++   }
+ #endif
+    default:
+       UNREACHABLE("unsupported!");
+diff --git a/src/gallium/drivers/zink/zink_kopper.h b/src/gallium/drivers/zink/zink_kopper.h
+index 54a9053..9a7032f 100644
+--- a/src/gallium/drivers/zink/zink_kopper.h
++++ b/src/gallium/drivers/zink/zink_kopper.h
+@@ -76,7 +76,8 @@ struct kopper_swapchain {
+ enum kopper_type {
+    KOPPER_X11,
+    KOPPER_WAYLAND,
+-   KOPPER_WIN32
++   KOPPER_WIN32,
++   KOPPER_ANDROID
+ };
+ 
+ struct kopper_displaytarget
+diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+index 310359c..b4da63f 100644
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -3794,7 +3794,14 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
+ 
+    u_trace_state_init();
+ 
+-   screen->loader_lib = util_dl_open(VK_LIBNAME);
++#ifdef HAVE_ANDROID_PLATFORM
++   /* The launcher loads a custom Vulkan driver and passes the loader handle. */
++   const char *vulkan_ptr = getenv("VULKAN_PTR");
++   if (vulkan_ptr && *vulkan_ptr)
++      screen->loader_lib = (void *)(uintptr_t)strtoull(vulkan_ptr, NULL, 16);
++#endif
++   if (!screen->loader_lib)
++      screen->loader_lib = util_dl_open(VK_LIBNAME);
+ #ifdef VK_LIBNAME_ABSOLUTE
+    /* Clang's AddressSanitizer interposes dlopen() and resolves @rpath using only
+     * the executable's rpaths, ignoring rpaths set in loaded libraries. Fall back
+diff --git a/src/gallium/frontends/dri/meson.build b/src/gallium/frontends/dri/meson.build
+index 5661182..8aa3979 100644
+--- a/src/gallium/frontends/dri/meson.build
++++ b/src/gallium/frontends/dri/meson.build
+@@ -37,7 +37,7 @@ if with_dri2
+ endif
+ 
+ libdri_c_args = []
+-if with_gallium_zink and not with_platform_android
++if with_gallium_zink
+   if with_glvnd
+     libdri_c_args += '-DKOPPER_LIB_NAMES="libEGL_@0@ and libGLX_@0@"'.format(glvnd_vendor_name)
+   else

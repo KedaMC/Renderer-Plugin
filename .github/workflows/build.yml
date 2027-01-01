@@ -1,0 +1,91 @@
+name: Kopper Zink 27
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [Renderer/Zink-27]
+
+env:
+  MESA_COMMIT: 44945d704522ab12da29e6ab039c437337e2ee10
+  API: 30
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build patchelf bison flex glslang-tools pkg-config
+          pip install --break-system-packages 'meson>=1.7' mako pyyaml packaging
+
+      - name: Fetch and patch Mesa
+        run: |
+          git init -q mesa
+          cd mesa
+          git fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$MESA_COMMIT"
+          git checkout -q FETCH_HEAD
+          git apply --verbose ../patches/mesa-27-android-kopper.patch
+
+      - name: Build Mesa
+        run: |
+          TC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "TC=$TC" >> "$GITHUB_ENV"
+          cat > cross.ini <<INI
+          [binaries]
+          c = '$TC/aarch64-linux-android$API-clang'
+          cpp = '$TC/aarch64-linux-android$API-clang++'
+          ar = '$TC/llvm-ar'
+          strip = '$TC/llvm-strip'
+          pkg-config = ['env', 'PKG_CONFIG_LIBDIR=$PWD/no-pkgconfig', 'pkg-config']
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          INI
+          meson setup build mesa --cross-file cross.ini \
+            -Dbuildtype=release -Dstrip=true -Db_lto=false \
+            -Dplatforms=android -Dplatform-sdk-version=$API -Dandroid-stub=true \
+            -Dandroid-libbacktrace=disabled -Dllvm=disabled -Dzstd=disabled \
+            -Dgallium-drivers=zink -Dvulkan-drivers= -Dopengl=true \
+            -Degl=enabled -Dgbm=disabled -Dglx=disabled -Dglvnd=disabled \
+            -Dxlib-lease=disabled -Degl-lib-suffix=_mesa \
+            --force-fallback-for=libdrm \
+            -Dcpp_link_args=-static-libstdc++
+          ninja -C build
+
+      - name: Collect libraries
+        run: |
+          out=app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$out"
+          find build -type f \( -name 'libEGL_mesa.so' -o -name 'libgallium*.so' -o -name 'libdrm.so' \) \
+            -exec cp -v {} "$out/" \;
+          "$TC/aarch64-linux-android$API-clang" -shared -fPIC -O2 -Wl,-soname,libhardware.so \
+            patches/hardware_stub.c -o "$out/libhardware.so"
+          for f in "$out"/*.so; do
+            patchelf --set-rpath '$ORIGIN' "$f"
+            echo "== $f"; "$TC/llvm-readelf" -d "$f" | grep -E 'NEEDED|SONAME'
+          done
+          test -f "$out/libEGL_mesa.so"
+
+      - name: Build plugin APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KopperZink-27-apk
+          path: app/build/outputs/apk/debug/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KopperZink-27-libs
+          path: app/src/main/jniLibs/arm64-v8a/*.so
