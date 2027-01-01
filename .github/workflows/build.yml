@@ -59,7 +59,7 @@ jobs:
             -Dgallium-drivers=zink -Dvulkan-drivers= -Dopengl=true \
             -Degl=enabled -Dgbm=disabled -Dglx=disabled -Dglvnd=disabled \
             -Dxlib-lease=disabled -Degl-lib-suffix=_mesa \
-            --force-fallback-for=libdrm \
+            --force-fallback-for=libdrm -Dallow-fallback-for=libdrm \
             -Dcpp_link_args=-static-libstdc++
           ninja -C build
 
