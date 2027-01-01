@@ -1,0 +1,37 @@
+name: Export Kopper Android Patches
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [Renderer/Zink-27]
+    paths: ['.github/workflows/export-fork-patches.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Diff the fork against upstream 25.0.7
+        run: |
+          git clone --depth 60 --branch 25.0-kopper-android \
+            https://gitlab.freedesktop.org/Swung0x48/mesa.git "$RUNNER_TEMP/fork"
+          cd "$RUNNER_TEMP/fork"
+          git fetch --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git tag mesa-25.0.7
+          out="$GITHUB_WORKSPACE/patches/fork-25.0"
+          mkdir -p "$out"
+          git diff mesa-25.0.7 HEAD > "$out/full.diff"
+          git diff --stat mesa-25.0.7 HEAD > "$out/stat.txt"
+          git log -60 --format='%H %ad %an: %s' --date=short > "$out/log.txt"
+
+      - name: Commit the patches
+        run: |
+          git config user.name KedaMC
+          git config user.email blueboy12ye@gmail.com
+          git add patches
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: export Android Kopper patches from the 25.0 fork"
+          git push
